@@ -1,10 +1,9 @@
 @echo off
 chcp 65001 >nul
 cd /d %~dp0
-python -c "import sounddevice, numpy" 2>nul
+python -c "import sounddevice, numpy, scipy" 2>nul
 if errorlevel 1 (
-  echo 初回セットアップ中... ライブラリを入れるよ
-  pip install sounddevice numpy
+  pip install sounddevice numpy scipy
 )
 python bakuon.py
 pause
