@@ -203,7 +203,7 @@ class Meter:
 class Voice:
     def __init__(self, sr=48000):
         self.sr = sr
-        self.mode = 5
+        self.mode = 6
         self.gate_on = True
         self.in_lv = 0.0
         self.out_lv = 0.0
@@ -330,9 +330,13 @@ class Voice:
             self.tenv *= 0.9
             return self._finish(out)
         self.gap = 0
+        return self._finish(self._color(c, tt).astype(np.float32))
+
+    def _color(self, c, tt):
         cd = c.astype(np.float64)
         brms = float(np.sqrt(np.mean(cd * cd)))
         self.tenv = self.tenv * 0.6 + min(1.0, brms / 0.6) * 0.4
+        tones = np.sin(2 * np.pi * 3000 * tt) + np.sin(2 * np.pi * 3180 * tt)
         y = cd * 0.55 + cd * np.sin(2 * np.pi * 1800 * tt) * 0.5
         y = y + tones * 0.30 * self.tenv
         y = y * (0.2 + 0.8 * (0.5 + 0.5 * np.sin(2 * np.pi * 70 * tt)))
@@ -341,8 +345,18 @@ class Voice:
             y = y * (0.88 / r)
             y = np.sign(y) * np.power(np.abs(y), 0.5)
         r = float(np.sqrt(np.mean(y * y))) + 1e-9
-        y = np.clip(y * (0.88 / r), -0.99, 0.99)
-        return self._finish(y.astype(np.float32))
+        return np.clip(y * (0.88 / r), -0.99, 0.99)
+
+    def choetsu(self, x):
+        c, active = self._crush(x)
+        tt = (self.ph + np.arange(x.size, dtype=np.float64)) / self.sr
+        self.ph += x.size
+        if active:
+            return self._finish(self._color(c, tt).astype(np.float32))
+        fill = np.sign(np.sin(2 * np.pi * 3000 * tt)) * 0.62 + np.sign(np.sin(2 * np.pi * 3180 * tt)) * 0.38
+        fill = fill * (0.55 + 0.45 * (0.5 + 0.5 * np.sin(2 * np.pi * 70 * tt)))
+        fill = np.sign(fill) * np.power(np.abs(fill), 0.6)
+        return self._finish((fill * 0.95).astype(np.float32))
 
     def process(self, x):
         x = np.asarray(x, dtype=np.float32)
@@ -352,6 +366,8 @@ class Voice:
             x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
         x = np.clip(x, -2.0, 2.0)
         self.in_lv = float(np.max(np.abs(x)))
+        if self.mode == 6:
+            return self.choetsu(x)
         if self.mode == 5:
             return self.urusai(x)
         if self.mode == 4:
@@ -516,8 +532,8 @@ class App(tk.Tk):
         tk.Label(self, text="つよさ", bg="#101010", fg="white", font=("Yu Gothic UI", 11, "bold")).pack(anchor="w", padx=18, pady=(8, 0))
         mf = tk.Frame(self, bg="#101010")
         mf.pack(fill="x", padx=18, pady=4)
-        self.mode_v = tk.IntVar(value=int(self.cfg.get("mode", 5)))
-        for i, name in enumerate(["おとなしめ", "ふつう強", "かなり強", "最大", "限界", "うるさい"]):
+        self.mode_v = tk.IntVar(value=int(self.cfg.get("mode", 6)))
+        for i, name in enumerate(["おとなしめ", "ふつう強", "かなり強", "最大", "限界", "うるさい", "超越"]):
             tk.Radiobutton(mf, text=name, variable=self.mode_v, value=i, command=self.set_mode, bg="#101010", fg="#ff5533", selectcolor="#1c1c1c", activebackground="#101010", activeforeground="#ff5533", font=("Yu Gothic UI", 9, "bold")).pack(side="left", padx=2)
         self.set_mode()
         self.gate_v = tk.BooleanVar(value=bool(self.cfg.get("gate", True)))
@@ -585,7 +601,7 @@ class App(tk.Tk):
                 self.out_box.current(0)
 
     def set_mode(self):
-        voice.mode = max(0, min(5, int(self.mode_v.get())))
+        voice.mode = max(0, min(6, int(self.mode_v.get())))
 
     def set_gate(self):
         voice.gate_on = bool(self.gate_v.get())
