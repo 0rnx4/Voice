@@ -26,6 +26,7 @@ MODES = [
     {"make": 0.52, "drive": 1.7, "thr": 0.80, "trim": 1.08, "exc": 0.16, "lift": 8.0},
     {"make": 0.62, "drive": 1.9, "thr": 0.79, "trim": 1.12, "exc": 0.20, "lift": 8.0},
     {"make": 0.62, "drive": 1.9, "thr": 0.79, "trim": 1.12, "exc": 0.20, "lift": 8.0},
+    {"make": 0.62, "drive": 1.9, "thr": 0.79, "trim": 1.12, "exc": 0.20, "lift": 8.0},
 ]
 
 
@@ -202,7 +203,7 @@ class Meter:
 class Voice:
     def __init__(self, sr=48000):
         self.sr = sr
-        self.mode = 4
+        self.mode = 5
         self.gate_on = True
         self.in_lv = 0.0
         self.out_lv = 0.0
@@ -237,6 +238,9 @@ class Voice:
             self.zi_exc = sig.sosfilt_zi(self.hp_exc) * 0.0
             self.zi_dhp = sig.sosfilt_zi(self.d_hp) * 0.0
             self.zi_dbp = sig.sosfilt_zi(self.d_bp) * 0.0
+        self.ph = 0
+        self.tenv = 0.0
+        self.gap = 0
         self.level_gain = 1.0
         self.level_db = -20.0
         self.gate_gain = 1.0
@@ -280,7 +284,7 @@ class Voice:
         out = bands[0] * self.band_gain[0] + bands[1] * self.band_gain[1] + bands[2] * self.band_gain[2] * self.deess_gain
         return out.astype(np.float32)
 
-    def destroy(self, x):
+    def _crush(self, x):
         y = x.astype(np.float64)
         if HAVE_SCIPY:
             y, self.zi_dhp = sig.sosfilt(self.d_hp, y, zi=self.zi_dhp)
@@ -290,10 +294,7 @@ class Voice:
             out = np.zeros(x.size, dtype=np.float32)
             if HAVE_SCIPY:
                 _, self.zi_dbp = sig.sosfilt(self.d_bp, out.astype(np.float64), zi=self.zi_dbp)
-            self.meter.push(out)
-            self.out_lv = 0.0
-            self.out_rms = 0.0
-            return out
+            return out, False
         g = min(300.0, 0.9 / rms)
         b = y * g
         b = np.sign(b) * np.power(np.abs(b), 0.125)
@@ -303,11 +304,45 @@ class Voice:
         if HAVE_SCIPY:
             band, self.zi_dbp = sig.sosfilt(self.d_bp, b, zi=self.zi_dbp)
             b = np.clip(b + band * 0.35, -0.99, 0.99)
-        out = b.astype(np.float32)
+        return b.astype(np.float32), True
+
+    def _finish(self, out):
         self.meter.push(out)
         self.out_lv = float(np.max(np.abs(out))) if out.size else 0.0
         self.out_rms = float(np.sqrt(np.mean(out.astype(np.float64) ** 2))) if out.size else 0.0
         return out
+
+    def destroy(self, x):
+        out, _active = self._crush(x)
+        return self._finish(out)
+
+    def urusai(self, x):
+        c, active = self._crush(x)
+        tt = (self.ph + np.arange(x.size, dtype=np.float64)) / self.sr
+        self.ph += x.size
+        tones = np.sin(2 * np.pi * 3000 * tt) + np.sin(2 * np.pi * 3180 * tt)
+        if not active:
+            self.gap += 1
+            if self.gap <= 5 and self.tenv > 0.15:
+                out = (tones * 0.30 * self.tenv).astype(np.float32)
+            else:
+                out = np.zeros(x.size, dtype=np.float32)
+            self.tenv *= 0.9
+            return self._finish(out)
+        self.gap = 0
+        cd = c.astype(np.float64)
+        brms = float(np.sqrt(np.mean(cd * cd)))
+        self.tenv = self.tenv * 0.6 + min(1.0, brms / 0.6) * 0.4
+        y = cd * 0.55 + cd * np.sin(2 * np.pi * 1800 * tt) * 0.5
+        y = y + tones * 0.30 * self.tenv
+        y = y * (0.2 + 0.8 * (0.5 + 0.5 * np.sin(2 * np.pi * 70 * tt)))
+        for _ in range(2):
+            r = float(np.sqrt(np.mean(y * y))) + 1e-9
+            y = y * (0.88 / r)
+            y = np.sign(y) * np.power(np.abs(y), 0.5)
+        r = float(np.sqrt(np.mean(y * y))) + 1e-9
+        y = np.clip(y * (0.88 / r), -0.99, 0.99)
+        return self._finish(y.astype(np.float32))
 
     def process(self, x):
         x = np.asarray(x, dtype=np.float32)
@@ -317,6 +352,8 @@ class Voice:
             x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
         x = np.clip(x, -2.0, 2.0)
         self.in_lv = float(np.max(np.abs(x)))
+        if self.mode == 5:
+            return self.urusai(x)
         if self.mode == 4:
             return self.destroy(x)
         y = x.astype(np.float32)
@@ -479,9 +516,9 @@ class App(tk.Tk):
         tk.Label(self, text="つよさ", bg="#101010", fg="white", font=("Yu Gothic UI", 11, "bold")).pack(anchor="w", padx=18, pady=(8, 0))
         mf = tk.Frame(self, bg="#101010")
         mf.pack(fill="x", padx=18, pady=4)
-        self.mode_v = tk.IntVar(value=int(self.cfg.get("mode", 4)))
-        for i, name in enumerate(["おとなしめ", "ふつう強", "かなり強", "最大", "限界"]):
-            tk.Radiobutton(mf, text=name, variable=self.mode_v, value=i, command=self.set_mode, bg="#101010", fg="#ff5533", selectcolor="#1c1c1c", activebackground="#101010", activeforeground="#ff5533", font=("Yu Gothic UI", 9, "bold")).pack(side="left", padx=3)
+        self.mode_v = tk.IntVar(value=int(self.cfg.get("mode", 5)))
+        for i, name in enumerate(["おとなしめ", "ふつう強", "かなり強", "最大", "限界", "うるさい"]):
+            tk.Radiobutton(mf, text=name, variable=self.mode_v, value=i, command=self.set_mode, bg="#101010", fg="#ff5533", selectcolor="#1c1c1c", activebackground="#101010", activeforeground="#ff5533", font=("Yu Gothic UI", 9, "bold")).pack(side="left", padx=2)
         self.set_mode()
         self.gate_v = tk.BooleanVar(value=bool(self.cfg.get("gate", True)))
         tk.Checkbutton(self, text="無音のとこは閉じる（息とか部屋の音を持ち上げない）", variable=self.gate_v, command=self.set_gate, bg="#101010", fg="white", selectcolor="#1c1c1c", activebackground="#101010", font=("Yu Gothic UI", 9)).pack(anchor="w", padx=18, pady=(6, 0))
@@ -548,7 +585,7 @@ class App(tk.Tk):
                 self.out_box.current(0)
 
     def set_mode(self):
-        voice.mode = max(0, min(4, int(self.mode_v.get())))
+        voice.mode = max(0, min(5, int(self.mode_v.get())))
 
     def set_gate(self):
         voice.gate_on = bool(self.gate_v.get())
