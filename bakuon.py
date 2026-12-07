@@ -203,7 +203,7 @@ class Meter:
 class Voice:
     def __init__(self, sr=48000):
         self.sr = sr
-        self.mode = 6
+        self.mode = 7
         self.gate_on = True
         self.in_lv = 0.0
         self.out_lv = 0.0
@@ -241,6 +241,10 @@ class Voice:
         self.ph = 0
         self.tenv = 0.0
         self.gap = 0
+        self.pbuf = np.zeros(2048)
+        self.f_cur = 3000.0
+        self.hang = 0
+        self.oph = 0.0
         self.level_gain = 1.0
         self.level_db = -20.0
         self.gate_gain = 1.0
@@ -358,7 +362,38 @@ class Voice:
         fill = np.sign(fill) * np.power(np.abs(fill), 0.6)
         return self._finish((fill * 0.95).astype(np.float32))
 
+    def siren(self, x):
+        xd = x.astype(np.float64)
+        self.pbuf = np.concatenate([self.pbuf[x.size:], xd])
+        rms = float(np.sqrt(np.mean(xd * xd))) + 1e-9
+        db = 20 * math.log10(rms)
+        if db > -50.0 or not self.gate_on:
+            self.hang = 30
+            seg = self.pbuf[-1024:] * np.hanning(1024)
+            ac = np.correlate(seg, seg, mode="full")[1023:]
+            ac0 = float(ac[0])
+            ac[:int(self.sr / 400)] = 0
+            hi = int(self.sr / 70)
+            lag = int(np.argmax(ac[:hi])) + 1
+            if lag > 0 and ac[lag] > 0.25 * ac0:
+                f0 = self.sr / lag
+                f_t = 3000.0 * (f0 / 120.0) ** 0.7
+                self.f_cur = self.f_cur * 0.5 + float(min(4200.0, max(2400.0, f_t))) * 0.5
+        elif self.hang > 0:
+            self.hang -= 1
+        if self.hang <= 0:
+            return self._finish(np.zeros(x.size, dtype=np.float32))
+        idx = np.arange(x.size, dtype=np.float64)
+        p = self.oph + 2 * np.pi * self.f_cur * idx / self.sr
+        y = np.sign(np.sin(p)) * 0.97
+        self.oph = float((p[-1] + 2 * np.pi * self.f_cur / self.sr) % (2 * np.pi)) if x.size else self.oph
+        return self._finish(y.astype(np.float32))
+
     def process(self, x):
+        try:
+            self.mode = max(0, min(7, int(self.mode)))
+        except (TypeError, ValueError):
+            self.mode = 7
         x = np.asarray(x, dtype=np.float32)
         if x.size == 0:
             return x
@@ -366,6 +401,8 @@ class Voice:
             x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
         x = np.clip(x, -2.0, 2.0)
         self.in_lv = float(np.max(np.abs(x)))
+        if self.mode == 7:
+            return self.siren(x)
         if self.mode == 6:
             return self.choetsu(x)
         if self.mode == 5:
@@ -471,6 +508,23 @@ def save_cfg(d):
         pass
 
 
+def cfg_int(d, key, default, lo, hi):
+    try:
+        v = int(d.get(key, default))
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, v))
+
+
+def cfg_bool(d, key, default):
+    v = d.get(key, default)
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        return v.strip().lower() not in ("0", "false", "no", "off", "")
+    return bool(v)
+
+
 def cb(indata, outdata, frames, time_info, status):
     try:
         if indata.ndim > 1 and indata.shape[1] > 1:
@@ -532,11 +586,11 @@ class App(tk.Tk):
         tk.Label(self, text="つよさ", bg="#101010", fg="white", font=("Yu Gothic UI", 11, "bold")).pack(anchor="w", padx=18, pady=(8, 0))
         mf = tk.Frame(self, bg="#101010")
         mf.pack(fill="x", padx=18, pady=4)
-        self.mode_v = tk.IntVar(value=int(self.cfg.get("mode", 6)))
-        for i, name in enumerate(["おとなしめ", "ふつう強", "かなり強", "最大", "限界", "うるさい", "超越"]):
+        self.mode_v = tk.IntVar(value=cfg_int(self.cfg, "mode", 7, 0, 7))
+        for i, name in enumerate(["おとなしめ", "ふつう強", "かなり強", "最大", "限界", "うるさい", "超越", "サイレン"]):
             tk.Radiobutton(mf, text=name, variable=self.mode_v, value=i, command=self.set_mode, bg="#101010", fg="#ff5533", selectcolor="#1c1c1c", activebackground="#101010", activeforeground="#ff5533", font=("Yu Gothic UI", 9, "bold")).pack(side="left", padx=2)
         self.set_mode()
-        self.gate_v = tk.BooleanVar(value=bool(self.cfg.get("gate", True)))
+        self.gate_v = tk.BooleanVar(value=cfg_bool(self.cfg, "gate", True))
         tk.Checkbutton(self, text="無音のとこは閉じる（息とか部屋の音を持ち上げない）", variable=self.gate_v, command=self.set_gate, bg="#101010", fg="white", selectcolor="#1c1c1c", activebackground="#101010", font=("Yu Gothic UI", 9)).pack(anchor="w", padx=18, pady=(6, 0))
         self.set_gate()
         self.lv = tk.Label(self, text="RMS: ---", bg="#101010", fg="#00e67a", font=("Consolas", 10, "bold"))
@@ -564,6 +618,7 @@ class App(tk.Tk):
 
     def reload(self):
         if self.stream is not None:
+            messagebox.showinfo("再生中", "止めてから一覧更新して")
             return
         if sd is None:
             messagebox.showerror("ない", "sounddevice が入ってない。起動.bat から開いて")
@@ -601,7 +656,8 @@ class App(tk.Tk):
                 self.out_box.current(0)
 
     def set_mode(self):
-        voice.mode = max(0, min(6, int(self.mode_v.get())))
+        voice.mode = max(0, min(7, int(self.mode_v.get())))
+        voice.reset_state()
 
     def set_gate(self):
         voice.gate_on = bool(self.gate_v.get())
