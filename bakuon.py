@@ -217,17 +217,18 @@ class Voice:
 
     def build(self):
         sr = self.sr
+        cap = sr * 0.45
         hp = sig.butter(2, 80, btype="highpass", fs=sr, output="sos")
-        lp = sig.butter(2, 12000, btype="lowpass", fs=sr, output="sos")
+        lp = sig.butter(2, min(12000.0, cap), btype="lowpass", fs=sr, output="sos")
         rot = to_sos([allpass_sos(360, 0.7, sr), allpass_sos(360, 0.7, sr), allpass_sos(360, 1.2, sr), allpass_sos(360, 1.2, sr)])
-        eq = to_sos([shelf_sos(200, -3, sr), peak_sos(400, 1.0, -2, sr), peak_sos(3200, 0.8, 4, sr), peak_sos(5500, 1.0, 2, sr)])
+        eq = to_sos([shelf_sos(200, -3, sr), peak_sos(400, 1.0, -2, sr), peak_sos(min(3200.0, cap), 0.8, 4, sr), peak_sos(min(5500.0, cap), 1.0, 2, sr)])
         self.main_sos = np.vstack([hp, rot, eq, lp])
         self.lp250 = sig.butter(2, 250, btype="lowpass", fs=sr, output="sos")
-        self.hp2500 = sig.butter(2, 2500, btype="highpass", fs=sr, output="sos")
-        self.hp5000 = sig.butter(2, 5000, btype="highpass", fs=sr, output="sos")
-        self.hp_exc = sig.butter(2, 2500, btype="highpass", fs=sr, output="sos")
+        self.hp2500 = sig.butter(2, min(2500.0, cap), btype="highpass", fs=sr, output="sos")
+        self.hp5000 = sig.butter(2, min(5000.0, cap), btype="highpass", fs=sr, output="sos")
+        self.hp_exc = sig.butter(2, min(2500.0, cap), btype="highpass", fs=sr, output="sos")
         self.d_hp = sig.butter(2, 100, btype="highpass", fs=sr, output="sos")
-        self.d_bp = sig.butter(2, [400, 6000], btype="bandpass", fs=sr, output="sos")
+        self.d_bp = sig.butter(2, [min(400.0, cap * 0.4), min(6000.0, cap)], btype="bandpass", fs=sr, output="sos")
 
     def reset_state(self):
         if HAVE_SCIPY:
@@ -339,6 +340,9 @@ class Voice:
     def _color(self, c, tt):
         cd = c.astype(np.float64)
         brms = float(np.sqrt(np.mean(cd * cd)))
+        if brms <= 1e-6:
+            self.tenv *= 0.6
+            return np.zeros(cd.shape)
         self.tenv = self.tenv * 0.6 + min(1.0, brms / 0.6) * 0.4
         tones = np.sin(2 * np.pi * 3000 * tt) + np.sin(2 * np.pi * 3180 * tt)
         y = cd * 0.55 + cd * np.sin(2 * np.pi * 1800 * tt) * 0.5
@@ -367,7 +371,7 @@ class Voice:
         self.pbuf = np.concatenate([self.pbuf[x.size:], xd])
         rms = float(np.sqrt(np.mean(xd * xd))) + 1e-9
         db = 20 * math.log10(rms)
-        if db > -50.0 or not self.gate_on:
+        if db > (-50.0 if self.gate_on else -75.0):
             self.hang = 30
             seg = self.pbuf[-1024:] * np.hanning(1024)
             ac = np.correlate(seg, seg, mode="full")[1023:]
