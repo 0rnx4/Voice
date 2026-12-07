@@ -38,7 +38,7 @@ def rms(sig):
     return float(np.sqrt(np.mean(sig.astype(np.float64) ** 2)))
 
 
-for mode in range(6):
+for mode in range(7):
     v = m.Voice()
     v.mode = mode
     st = time.time()
@@ -66,6 +66,18 @@ v5.mode = 5
 o5 = run(v5, x)
 assert aw(o5) > aw(o4), "うるさいが限界より耳に刺さらない"
 print("うるさい rms", round(rms(o5), 3), "A", round(aw(o5), 3))
+gap_sig = np.concatenate([speech[:480 * 50], np.zeros(480 * 50, dtype=np.float32), speech[:480 * 50]])
+v6 = m.Voice()
+v6.mode = 6
+o6 = run(v6, gap_sig)
+mid = o6[480 * 60:480 * 90]
+v4b = m.Voice()
+v4b.mode = 4
+o4b = run(v4b, gap_sig)
+mid4 = o4b[480 * 60:480 * 90]
+print("超越 無音区間 rms", round(rms(mid), 3), "限界 無音区間 rms", round(rms(mid4), 3))
+assert rms(mid) > 0.3, "超越が無音区間を埋めてない"
+assert rms(mid4) < 0.01
 
 from scipy import signal as sg
 rot = m.to_sos([m.allpass_sos(360, 0.7, sr), m.allpass_sos(360, 0.7, sr), m.allpass_sos(360, 1.2, sr), m.allpass_sos(360, 1.2, sr)])
