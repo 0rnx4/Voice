@@ -2,6 +2,7 @@ import importlib.util
 import os
 import tempfile
 import time
+import warnings
 
 import numpy as np
 
@@ -276,4 +277,43 @@ assert m.cfg_bool({"gate": "false"}, "gate", True) is False
 assert m.cfg_bool({"gate": "0"}, "gate", True) is False
 assert m.cfg_bool({"gate": 1}, "gate", False) is True
 print("設定サニタイズ ok")
+
+for mode in (5, 6):
+    v = m.Voice()
+    v.mode = mode
+    v.gate_on = False
+    loud = run(v, speech)
+    assert rms(loud) > 0.3
+    sil = run(v, np.zeros(sr * 3, dtype=np.float32))
+    print("ゲートOFF無音 mode", mode, "rms", round(rms(sil[-sr:]), 4))
+    assert rms(sil[-sr:]) < 0.05, "ゲートOFFの無音でトーンが鳴り続けた"
+print("ゲートOFF無音 ok")
+
+v = m.Voice()
+v.mode = 7
+v.gate_on = False
+sil = run(v, np.zeros(sr * 2, dtype=np.float32))
+print("サイレン ゲートOFF純無音 rms", round(rms(sil), 4))
+assert rms(sil) < 0.05, "ゲートOFFのサイレンが無音でも鳴った"
+loud = run(v, speech)
+assert rms(loud) > 0.7, "ゲートOFFのサイレンが声に反応しない"
+print("サイレンゲートOFF ok")
+
+for rate in (8000, 16000, 22050, 24000):
+    for mode in range(8):
+        v = m.Voice(rate)
+        v.mode = mode
+        with warnings.catch_warnings(record=True) as ws:
+            warnings.simplefilter("always")
+            o = run(v, speech[:480 * 10])
+        assert not [w for w in ws if issubclass(w.category, RuntimeWarning)], (rate, mode, [str(w.message) for w in ws])
+        assert np.all(np.isfinite(o)), (rate, mode)
+        assert float(np.max(np.abs(o))) <= 0.991, (rate, mode)
+print("低レート生成 ok")
+m.set_rate(22050)
+assert m.voice.sr == 22050
+o = run(m.voice, speech[:480 * 10])
+assert np.all(np.isfinite(o)) and float(np.max(np.abs(o))) <= 0.991
+m.set_rate(48000)
+print("低レート set_rate ok")
 print("ok")
