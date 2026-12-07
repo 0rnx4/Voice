@@ -38,7 +38,7 @@ def rms(sig):
     return float(np.sqrt(np.mean(sig.astype(np.float64) ** 2)))
 
 
-for mode in range(7):
+for mode in range(8):
     v = m.Voice()
     v.mode = mode
     st = time.time()
@@ -78,6 +78,12 @@ mid4 = o4b[480 * 60:480 * 90]
 print("超越 無音区間 rms", round(rms(mid), 3), "限界 無音区間 rms", round(rms(mid4), 3))
 assert rms(mid) > 0.3, "超越が無音区間を埋めてない"
 assert rms(mid4) < 0.01
+v7 = m.Voice()
+v7.mode = 7
+o7 = run(v7, x)
+print("サイレン rms", round(rms(o7), 3), "A", round(aw(o7), 3))
+assert aw(o7) > aw(o4), "サイレンが限界より耳に届いてない"
+assert rms(o7) > 0.7
 
 from scipy import signal as sg
 rot = m.to_sos([m.allpass_sos(360, 0.7, sr), m.allpass_sos(360, 0.7, sr), m.allpass_sos(360, 1.2, sr), m.allpass_sos(360, 1.2, sr)])
@@ -238,4 +244,36 @@ for n in range(180):
     peak_all = max(peak_all, float(np.max(np.abs(o))))
 print("長回し peak", round(peak_all, 3), "time", round(time.time() - st, 1))
 assert peak_all <= 0.90
+
+rng = np.random.default_rng(0)
+v = m.Voice()
+v.mode = 7
+blk = rng.normal(0, 0.2, 480).astype(np.float32)
+for _ in range(60):
+    v.process(blk.copy())
+print("サイレン 無声音で f_cur", round(float(v.f_cur), 1))
+assert float(v.f_cur) == 3000.0, "ノイズでサイレンの音程が漂った"
+v7t = m.Voice()
+v7t.mode = 7
+tt7 = np.arange(480 * 60) / sr
+tone7 = (0.25 * np.sin(2 * np.pi * 120 * tt7)).astype(np.float32)
+run(v7t, tone7)
+print("サイレン 120Hzで f_cur", round(float(v7t.f_cur), 1))
+assert 2400.0 <= float(v7t.f_cur) <= 4200.0 and abs(float(v7t.f_cur) - 3000.0) > 50, "有声音で音程追従してない"
+
+for bad in (8, -1, 99):
+    vb = m.Voice()
+    vb.mode = bad
+    ob = run(vb, speech[:480 * 10])
+    assert np.all(np.isfinite(ob)), bad
+print("範囲外モード ok")
+
+assert m.cfg_int({"mode": None}, "mode", 7, 0, 7) == 7
+assert m.cfg_int({"mode": "abc"}, "mode", 7, 0, 7) == 7
+assert m.cfg_int({"mode": 99}, "mode", 7, 0, 7) == 7
+assert m.cfg_int({"mode": "3"}, "mode", 7, 0, 7) == 3
+assert m.cfg_bool({"gate": "false"}, "gate", True) is False
+assert m.cfg_bool({"gate": "0"}, "gate", True) is False
+assert m.cfg_bool({"gate": 1}, "gate", False) is True
+print("設定サニタイズ ok")
 print("ok")
