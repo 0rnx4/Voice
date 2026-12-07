@@ -38,7 +38,7 @@ def rms(sig):
     return float(np.sqrt(np.mean(sig.astype(np.float64) ** 2)))
 
 
-for mode in range(4):
+for mode in range(5):
     v = m.Voice()
     v.mode = mode
     st = time.time()
@@ -46,7 +46,7 @@ for mode in range(4):
     ms = (time.time() - st) / (len(x) / 480) * 1000
     print("mode", mode, "rms", round(rms(out), 3), "A", round(aw(out), 3), "peak", round(float(np.max(np.abs(out))), 3), "crest", round(v.meter.crest, 1), "lufs", round(v.meter.lufs, 1), "ms", round(ms, 2))
     assert np.all(np.isfinite(out))
-    assert float(np.max(np.abs(out))) <= 0.90
+    assert float(np.max(np.abs(out))) <= (0.991 if mode == 4 else 0.90)
     assert ms < 3.0, "重すぎ"
 v0 = m.Voice()
 v0.mode = 0
@@ -54,8 +54,13 @@ o0 = run(v0, x)
 v3 = m.Voice()
 v3.mode = 3
 o3 = run(v3, x)
+v4 = m.Voice()
+v4.mode = 4
+o4 = run(v4, x)
 assert rms(o3) > rms(o0) > rms(x) * 3
 assert aw(o3) > aw(x) * 8
+assert rms(o4) > rms(o3) + 0.1, "限界が最大より強くない"
+print("限界 rms", round(rms(o4), 3), "A", round(aw(o4), 3))
 
 from scipy import signal as sg
 rot = m.to_sos([m.allpass_sos(360, 0.7, sr), m.allpass_sos(360, 0.7, sr), m.allpass_sos(360, 1.2, sr), m.allpass_sos(360, 1.2, sr)])
@@ -115,6 +120,7 @@ print("deess gain", round(float(v.deess_gain), 2))
 assert float(v.deess_gain) < 0.92
 
 v = m.Voice()
+v.mode = 3
 run(v, speech[:480 * 30])
 g_before = float(v.gate_gain)
 dip = np.zeros(480 * 10, dtype=np.float32)
@@ -134,6 +140,7 @@ assert np.all(np.isfinite(out)) and rms(out) > 0.3
 print("異常入力 ok")
 
 v = m.Voice()
+v.mode = 3
 run(v, np.zeros(sr * 3, dtype=np.float32))
 print("無音3秒 level", round(float(v.level_gain), 2), "band", np.round(v.band_gain, 2), "make", round(float(v.make_gain), 2))
 assert abs(float(v.level_gain) - 1.0) < 0.35
@@ -159,14 +166,14 @@ print("cb ok")
 v = m.Voice()
 for blk in [1, 7, 128, 256, 1024, 2048]:
     o = run(v, speech[:blk * 4], blk)
-    assert np.all(np.isfinite(o)) and float(np.max(np.abs(o))) <= 0.90
+    assert np.all(np.isfinite(o)) and float(np.max(np.abs(o))) <= 0.991
 print("可変ブロック ok")
 
 for rate in [32000, 44100, 48000]:
     m.set_rate(rate)
     assert m.voice.sr == rate
     o = run(m.voice, speech[:480 * 10])
-    assert np.all(np.isfinite(o)) and float(np.max(np.abs(o))) <= 0.90
+    assert np.all(np.isfinite(o)) and float(np.max(np.abs(o))) <= 0.991
 m.set_rate(48000)
 print("サンプルレート ok")
 
