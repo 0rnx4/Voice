@@ -38,7 +38,7 @@ def rms(sig):
     return float(np.sqrt(np.mean(sig.astype(np.float64) ** 2)))
 
 
-for mode in range(5):
+for mode in range(6):
     v = m.Voice()
     v.mode = mode
     st = time.time()
@@ -46,7 +46,7 @@ for mode in range(5):
     ms = (time.time() - st) / (len(x) / 480) * 1000
     print("mode", mode, "rms", round(rms(out), 3), "A", round(aw(out), 3), "peak", round(float(np.max(np.abs(out))), 3), "crest", round(v.meter.crest, 1), "lufs", round(v.meter.lufs, 1), "ms", round(ms, 2))
     assert np.all(np.isfinite(out))
-    assert float(np.max(np.abs(out))) <= (0.991 if mode == 4 else 0.90)
+    assert float(np.max(np.abs(out))) <= (0.991 if mode >= 4 else 0.90)
     assert ms < 3.0, "重すぎ"
 v0 = m.Voice()
 v0.mode = 0
@@ -61,6 +61,11 @@ assert rms(o3) > rms(o0) > rms(x) * 3
 assert aw(o3) > aw(x) * 8
 assert rms(o4) > rms(o3) + 0.1, "限界が最大より強くない"
 print("限界 rms", round(rms(o4), 3), "A", round(aw(o4), 3))
+v5 = m.Voice()
+v5.mode = 5
+o5 = run(v5, x)
+assert aw(o5) > aw(o4), "うるさいが限界より耳に刺さらない"
+print("うるさい rms", round(rms(o5), 3), "A", round(aw(o5), 3))
 
 from scipy import signal as sg
 rot = m.to_sos([m.allpass_sos(360, 0.7, sr), m.allpass_sos(360, 0.7, sr), m.allpass_sos(360, 1.2, sr), m.allpass_sos(360, 1.2, sr)])
